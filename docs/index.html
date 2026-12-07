@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Only this site's own files may run or be fetched: an injected script could not send data anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <title>Chấm trắc nghiệm</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.png">
@@ -44,10 +47,29 @@
   #keyForm input { font: inherit; font-family: ui-monospace, Menlo, monospace; color: #1f1b1b; padding: 10px 12px;
          min-height: 46px; border: 1px solid var(--line); border-radius: 8px; width: 100%; }
   #stats h3 { font-size: 16px; margin: 18px 0 6px; }
+  #lock { position: fixed; inset: 0; z-index: 10; background: #faf8f8; display: grid; place-items: center; padding: 16px; }
+  #lock[hidden] { display: none; }
+  #lockForm { width: min(360px, 100%); display: grid; gap: 12px; }
+  #lockForm h1 { margin: 0; }
+  #lockForm input { font: inherit; font-size: 22px; letter-spacing: 4px; padding: 12px; min-height: 52px;
+         border: 1px solid var(--line); border-radius: 10px; }
+  #lockForm input[hidden] { display: none; }
+  #forgot { border: 0; background: none; color: var(--muted); font-weight: 400; font-size: 15px; }
 </style>
 </head>
 <body>
-<main>
+<div id="lock">
+  <form id="lockForm">
+    <h1>Chấm trắc nghiệm</h1>
+    <p class="muted" id="lockHint"></p>
+    <input type="password" name="pin" id="pin" autocomplete="off" minlength="6" required aria-label="Mã PIN">
+    <input type="password" name="pin2" id="pin2" autocomplete="off" minlength="6" aria-label="Nhập lại mã PIN" placeholder="Nhập lại mã PIN">
+    <div id="lockMsg" class="flag" role="alert"></div>
+    <button class="primary" type="submit" id="lockBtn">Mở khóa</button>
+    <button type="button" id="forgot">Quên mã PIN? Xóa toàn bộ dữ liệu</button>
+  </form>
+</div>
+<main inert>
   <h1>Chấm trắc nghiệm</h1>
   <div class="muted">Phiếu trả lời trắc nghiệm mẫu Bộ GD&amp;ĐT 2025 (Công văn 1239) và mẫu cũ. Ảnh được xử lý ngay trên máy, không gửi đi đâu.</div>
   <div id="msg" role="status"></div>
@@ -104,6 +126,17 @@
       <tbody id="rows"></tbody>
     </table>
     <div id="stats"></div>
+    <p class="muted">File Excel có họ tên và điểm học sinh: chỉ gửi cho người có trách nhiệm, không đăng vào nhóm chat.</p>
+  </section>
+
+  <section>
+    <h2>Bảo mật</h2>
+    <div class="muted">Dữ liệu trên máy được mã hóa bằng mã PIN. Ứng dụng tự khóa sau 10 phút không dùng.
+      Nên nhập đáp án sau khi thi xong và xóa dữ liệu khi đã xuất kết quả.</div>
+    <div class="row" style="margin-top: 10px">
+      <button id="lockNow">Khóa ngay</button>
+      <button id="wipe">Xóa toàn bộ dữ liệu</button>
+    </div>
   </section>
 </main>
 <script src="xlsx.mini.min.js"></script>

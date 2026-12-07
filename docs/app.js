@@ -5,8 +5,24 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 
 // keys: {made: key}, roster: {sbd: {name, lop}}, results: raw answers only. Names and scores are
 // looked up at display/export time, so importing a corrected key re-scores every sheet.
-const state = JSON.parse(localStorage.getItem('omr') || '{"keys":{},"roster":{},"results":[]}');
-const save = () => localStorage.setItem('omr', JSON.stringify(state));
+// Stored encrypted (AES-GCM, key from the PIN via PBKDF2) under "omr-enc"; only held in memory while unlocked.
+let state = null, aesKey = null, salt = null;
+const VAULT = 'omr-enc', LEGACY = 'omr', ITER = 600000, IDLE_MS = 10 * 60 * 1000;
+const b64 = bytes => { let s = ''; for (const c of new Uint8Array(bytes)) s += String.fromCharCode(c); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function deriveKey(pin, saltBytes) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: saltBytes, iterations: ITER, hash: 'SHA-256' },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+let saving = Promise.resolve();
+const save = () => { // writes are chained so an older state never lands after a newer one
+  const plain = new TextEncoder().encode(JSON.stringify(state)), iv = crypto.getRandomValues(new Uint8Array(12));
+  saving = saving.then(async () => {
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plain);
+    localStorage.setItem(VAULT, JSON.stringify({ v: 1, salt: b64(salt), iv: b64(iv), data: b64(data) }));
+  }).catch(err => msg(`Không lưu được dữ liệu: ${err.message}`, true));
+};
 
 const P3_COLS = ['III.1', 'III.2', 'III.3', 'III.4', 'III.5', 'III.6'];
 const cell = v => String(v ?? '').trim();
@@ -246,5 +262,66 @@ function msg(text, err = false) {
   $('#msg').className = err ? 'err' : '';
 }
 
-render();
+// ---------- PIN lock
+const vault = () => JSON.parse(localStorage.getItem(VAULT) || 'null');
+function showLock() {
+  const setup = !vault();
+  $('#lockHint').textContent = setup
+    ? 'Đặt mã PIN (ít nhất 6 ký tự) để bảo vệ đáp án và điểm học sinh trên máy này.'
+    : 'Nhập mã PIN để mở.';
+  $('#pin2').hidden = !setup; $('#pin2').required = setup;
+  $('#lockBtn').textContent = setup ? 'Đặt mã PIN' : 'Mở khóa';
+  $('#forgot').hidden = setup;
+  $('#lockMsg').textContent = '';
+  $('#lock').hidden = false; $('main').inert = true;
+  $('#pin').value = ''; $('#pin2').value = '';
+  $('#pin').focus();
+}
+$('#lockForm').onsubmit = async e => {
+  e.preventDefault();
+  const pin = $('#pin').value, v = vault();
+  $('#lockBtn').disabled = true; $('#lockMsg').textContent = '';
+  try {
+    if (v) {
+      salt = unb64(v.salt);
+      aesKey = await deriveKey(pin, salt);
+      try {
+        state = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(v.iv) }, aesKey, unb64(v.data))));
+      } catch { aesKey = null; throw new Error('Sai mã PIN.'); }
+    } else {
+      if (pin.length < 6) throw new Error('Mã PIN cần ít nhất 6 ký tự.');
+      if (pin !== $('#pin2').value) throw new Error('Hai lần nhập mã PIN không khớp.');
+      salt = crypto.getRandomValues(new Uint8Array(16));
+      aesKey = await deriveKey(pin, salt);
+      state = JSON.parse(localStorage.getItem(LEGACY) || '{"keys":{},"roster":{},"results":[]}'); // data from before PINs existed
+      save();
+      await saving;
+      localStorage.removeItem(LEGACY);
+    }
+    $('#lock').hidden = true; $('main').inert = false;
+    render();
+    idle();
+  } catch (err) { $('#lockMsg').textContent = err.message; }
+  finally { $('#lockBtn').disabled = false; }
+};
+
+// Locking = reload: drops the key and every decrypted value from memory.
+const lockNow = async () => { await saving; location.reload(); };
+let idleTimer;
+const idle = () => { clearTimeout(idleTimer); idleTimer = setTimeout(lockNow, IDLE_MS); };
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => aesKey && idle(), { passive: true });
+$('#lockNow').onclick = lockNow;
+
+const wipeAll = () => { // the offline cache holds only app files, so it stays
+  localStorage.removeItem(VAULT); localStorage.removeItem(LEGACY);
+  location.reload();
+};
+$('#wipe').onclick = async () => {
+  if (confirm('Xóa toàn bộ đáp án, danh sách và kết quả trên máy này? Không thể hoàn tác. Hãy xuất Excel trước nếu cần.')) { await saving; wipeAll(); }
+};
+$('#forgot').onclick = () => {
+  if (confirm('Không thể mở dữ liệu khi quên mã PIN. Xóa toàn bộ dữ liệu trên máy này để đặt mã PIN mới?')) wipeAll();
+};
+
+showLock();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
