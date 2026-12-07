@@ -1,4 +1,4 @@
-// Self-check for docs/omr.js. Run `python test_omr.py` first (writes the .ppm fixtures), then `node test_web.mjs`.
+// Self-check for docs/omr.js. Run `python make_fixtures.py` first (writes the .ppm test photos), then `node test_web.mjs`.
 import { readFileSync } from 'node:fs';
 import { deepStrictEqual, strictEqual } from 'node:assert';
 import { readSheet, score } from './docs/omr.js';

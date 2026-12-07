@@ -1,4 +1,4 @@
-// OMR for the 2025 Bộ GD&ĐT answer sheet. Pure JS port of ../omr.py (no OpenCV).
+// OMR for the 2025 Bộ GD&ĐT answer sheet, in plain JS (no OpenCV).
 // Template coordinates are pixels on the 1810x2560 sample scan.
 // Instead of warping the whole photo, each template point is mapped into the photo
 // with a homography and sampled there.
