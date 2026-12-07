@@ -10,6 +10,8 @@ const save = () => localStorage.setItem('omr', JSON.stringify(state));
 
 const P3_COLS = ['III.1', 'III.2', 'III.3', 'III.4', 'III.5', 'III.6'];
 const cell = v => String(v ?? '').trim();
+// SBD / mã đề match with or without leading zeros (Excel often drops them): "0101" = "101"
+const findKey = (obj, code) => (code in obj ? code : Object.keys(obj).find(k => /^\d+$/.test(code) && Number(k) === Number(code)));
 
 // One answer key from text fields (Excel row, manual form or a scanned key sheet).
 // '_' marks a question that is not used. Throws a readable message on bad input.
@@ -24,7 +26,7 @@ function makeKey({ made, p1, p2, p3, pt1, pt3 }) {
   while (p3.length && !p3.at(-1)) p3.pop();
   if (p3.length > 6 || p3.some(k => k && !/^-?\d*[.,]?\d+$/.test(k))) throw new Error(`Mã đề ${made}: Phần III gồm tối đa 6 số, ví dụ -0,5.`);
   const pts = v => Number(cell(v).replace(',', '.')) || 0.25;
-  return [made.padStart(3, '0'), { p1, p2, p3, pts: { p1: pts(pt1), p3: pts(pt3) } }];
+  return [made, { p1, p2, p3, pts: { p1: pts(pt1), p3: pts(pt3) } }];
 }
 
 // ---------- Excel import: sheet "DapAn" (answer keys) and sheet "DanhSach" (class roster).
@@ -39,10 +41,10 @@ $('#xlsx').onchange = async e => {
     const keys = rows('DapAn').filter(r => cell(r['Mã đề'])).map(r => makeKey({
       made: r['Mã đề'], p1: r['Phần I'], p2: r['Phần II'], p3: P3_COLS.map(c => r[c]), pt1: r['Điểm I'], pt3: r['Điểm III'] }));
     const roster = rows('DanhSach').filter(r => cell(r['SBD']))
-      .map(r => [cell(r['SBD']).padStart(6, '0'), { name: cell(r['Họ tên']), lop: cell(r['Lớp']) }]);
+      .map(r => [cell(r['SBD']), { name: cell(r['Họ tên']), lop: cell(r['Lớp']) }]);
     if (!keys.length && !roster.length) throw new Error('Không thấy sheet "DapAn" hoặc "DanhSach". Hãy dùng file mẫu.');
-    Object.assign(state.keys, Object.fromEntries(keys));
-    Object.assign(state.roster, Object.fromEntries(roster));
+    for (const [m, k] of keys) { delete state.keys[findKey(state.keys, m)]; state.keys[m] = k; }
+    for (const [sbd, st] of roster) { delete state.roster[findKey(state.roster, sbd)]; state.roster[sbd] = st; }
     save(); render();
     msg(`Đã nhập ${keys.length} mã đề, ${roster.length} học sinh.`);
   } catch (err) { msg(err.message, true); }
@@ -64,6 +66,7 @@ form.onsubmit = e => {
   const f = form.elements;
   try {
     const [made, key] = makeKey({ made: f.made.value, p1: f.p1.value, p2: f.p2.value, p3: f.p3.value.split(';'), pt1: f.pt1.value, pt3: f.pt3.value });
+    delete state.keys[findKey(state.keys, made)];
     state.keys[made] = key;
     save(); render();
     form.hidden = true;
@@ -87,20 +90,20 @@ $('#keycam').onchange = async e => {
     const trim = (xs, empty) => { xs = [...xs]; while (xs.length && xs.at(-1) === empty) xs.pop(); return xs; };
     openForm(res.made, {
       p1: trim(res.p1, '').map(a => a || '_').join(''), p2: trim(res.p2, '____'), p3: trim(res.p3, ''),
-      pts: state.keys[res.made]?.pts || { p1: 0.25, p3: 0.25 } });
+      pts: state.keys[findKey(state.keys, res.made)]?.pts || { p1: 0.25, p3: 0.25 } });
     msg(res.flags.length ? `Cần sửa tay trước khi lưu: ${res.flags.join(', ')} (dấu ?).` : `Đã đọc đáp án mã đề ${res.made}. Kiểm tra rồi bấm Lưu.`, !!res.flags.length);
-  } catch (err) { msg(`Không đọc được phiếu đáp án (${err.message}). Chụp lại thẳng, đủ 4 vạch đen ở 4 góc.`, true); }
+  } catch (err) { msg(`Không đọc được phiếu đáp án (${err.message}). Chụp lại thẳng, thấy đủ 4 dấu đen ở 4 góc phiếu.`, true); }
 };
 
 $('#template').onclick = () => {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
     ['Mã đề', 'Phần I', 'Phần II', ...P3_COLS, 'Điểm I', 'Điểm III'],
-    ['001', 'ABCDABCDABCDABCDAB', 'DDSS SSDD DDSD SSSS', '-0,5', '0,21', '10', '12,2', '1234', '-12,3', 0.25, 0.25],
+    ['0101', 'ABCDABCDABCDABCDAB', 'DDSS SSDD DDSD SSSS', '-0,5', '0,21', '10', '12,2', '1234', '-12,3', 0.25, 0.25],
   ]), 'DapAn');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
     ['SBD', 'Họ tên', 'Lớp'],
-    ['102001', 'Nguyễn Văn An', '12A1'],
+    ['01234567', 'Nguyễn Văn An', '12A1'],
   ]), 'DanhSach');
   XLSX.writeFile(wb, 'mau-dap-an.xlsx');
 };
@@ -113,7 +116,7 @@ $('#camera').onchange = $('#photos').onchange = async e => {
     msg(`Đang chấm ${files.length > 1 ? `${i + 1}/${files.length}` : ''}…`);
     await new Promise(r => setTimeout(r, 50)); // let the message paint; rAF never fires in a background tab
     try { await scan(file); } catch (err) {
-      msg(`${file.name}: không đọc được phiếu (${err.message}). Chụp lại thẳng, đủ 4 vạch đen ở 4 góc.`, true);
+      msg(`${file.name}: không đọc được phiếu (${err.message}). Chụp lại thẳng, thấy đủ 4 dấu đen ở 4 góc phiếu.`, true);
       return;
     }
   }
@@ -121,15 +124,14 @@ $('#camera').onchange = $('#photos').onchange = async e => {
 };
 
 async function loadPixels(file) {
-  const img = new Image();
-  img.src = URL.createObjectURL(file);
-  await img.decode();
-  URL.revokeObjectURL(img.src);
-  const s = Math.min(1, 2600 / Math.max(img.naturalWidth, img.naturalHeight));
+  // createImageBitmap applies the photo's EXIF rotation and, unlike <img>, also decodes in a hidden tab
+  const img = await createImageBitmap(file);
+  const s = Math.min(1, 2600 / Math.max(img.width, img.height));
   const cv = document.createElement('canvas');
-  cv.width = Math.round(img.naturalWidth * s); cv.height = Math.round(img.naturalHeight * s);
+  cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s);
   const ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0, cv.width, cv.height);
+  img.close();
   return ctx.getImageData(0, 0, cv.width, cv.height);
 }
 
@@ -168,7 +170,7 @@ function showLast(px, marks, res) {
 
 // ---------- Results
 const view = res => {
-  const key = state.keys[res.made], st = state.roster[res.sbd] || {};
+  const key = state.keys[findKey(state.keys, res.made)], st = state.roster[findKey(state.roster, res.sbd)] || {};
   return { name: st.name || '', lop: st.lop || '', score: key ? score(res, key) : null };
 };
 

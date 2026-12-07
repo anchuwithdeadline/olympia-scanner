@@ -1,17 +1,40 @@
-// OMR for the 2025 Bộ GD&ĐT answer sheet, in plain JS (no OpenCV).
-// Template coordinates are pixels on the 1810x2560 sample scan.
-// Instead of warping the whole photo, each template point is mapped into the photo
-// with a homography and sampled there.
+// OMR for the 2025 Bộ GD&ĐT answer sheet (Phiếu trả lời trắc nghiệm), in plain JS (no OpenCV).
+// Two printings are supported, told apart by their anchor marks:
+//  - OFFICIAL: the Bộ's form in Công văn 1239/BGDĐT-QLCL, Phụ lục VI (SBD 8 digits, mã đề 4 digits,
+//    solid squares in the corners and at the start of each Phần). Coordinates: pixels on the 1430x2042
+//    image of that form (official-blank.jpg).
+//  - BARS: the older printing with timing bars on the right edge and bottom (SBD 6, mã đề 3).
+//    Coordinates: pixels on the 1810x2560 sample scan (sample.jpg).
+// Each template point is mapped into the photo with a homography and sampled there.
 
-const R = 9;
 // Threshold tuning from OMRChecker defaults (MIN_JUMP 25, CONFIDENT_SURPLUS 5, MIN_GAP 30 on 0-255),
 // converted to our 0-1 darkness scale. UNSURE (ours): marks this close to the threshold go to the teacher.
 const MIN_JUMP = 25 / 255, CONFIDENT_SURPLUS = 5 / 255, MIN_GAP = 30 / 255, UNSURE = 0.04;
-const CORNERS = [[50, 76], [1755, 78], [48, 2478], [1757, 2480]]; // TL TR BL BR timing bars
-const SBD_X = [1330, 1364, 1400, 1434, 1470, 1505];
-const MADE_X = [1604, 1639, 1674];
-const P3_X = [[184, 228, 270, 314], [446, 488, 532, 574], [706, 749, 794, 839],
-  [967, 1010, 1054, 1096], [1227, 1270, 1314, 1358], [1488, 1532, 1574, 1618]];
+
+const OFFICIAL = {
+  R: 7, WIN: 15, // sampling radius and paper window, template px (bubble radius ~11)
+  // anchor squares, top to bottom: corners, start of Phần I, II, III, bottom corners
+  anchors: [[[45.5, 37.5], [1391.5, 36.5]], [[47.5, 662.5], [1391.5, 662.5]], [[47.5, 1108.5], [1391.5, 1108.5]],
+    [[45.5, 1393.5], [1391.5, 1393.5]], [[45.5, 1980.5], [1391.5, 1980]]],
+  sbdX: [1001.4, 1029.1, 1056.4, 1084.6, 1112.2, 1139.8, 1168.0, 1195.1],
+  madeX: [1251.0, 1278.1, 1305.9, 1334.1],
+  digits: [233.4, 273.8, 313.1, 353.2, 393.6, 433.9, 474.4, 514.6, 554.5, 594.4],
+  cols: [154.5, 211.8, 269.5, 326.4, 477.6, 535.5, 592.5, 649.5, 801.0, 858.5, 915.5, 972.4, 1123.9, 1181.5, 1238.8, 1295.5],
+  p1Rows: [749.5, 783.5, 817.8, 852.5, 886.6, 921.4, 955.5, 989.9, 1024.6, 1058.5],
+  p2Rows: [1232.7, 1267.9, 1302.1, 1336.8],
+  p3Rows: [1492.5, 1530.8, 1569.4, 1607.5, 1645.7, 1684.5, 1722.5, 1760.6, 1799.5, 1837.5, 1875.6, 1914.4],
+  p3X: [[147.4, 181.5, 215.9, 250.5], [353.5, 387.5, 422.5, 456.5], [559.6, 594.3, 628.5, 662.9],
+    [766.1, 800.5, 834.5, 869.0], [972.4, 1006.5, 1040.7, 1075.5], [1178.5, 1212.6, 1247.4, 1281.5]],
+};
+const BARS = {
+  R: 9, WIN: 20, // bubble radius ~14
+  corners: [[50, 76], [1755, 78], [48, 2478], [1757, 2480]], // TL TR BL BR timing bars
+  sbdX: [1330, 1364, 1400, 1434, 1470, 1505],
+  madeX: [1604, 1639, 1674],
+  p3X: [[184, 228, 270, 314], [446, 488, 532, 574], [706, 749, 794, 839],
+    [967, 1010, 1054, 1096], [1227, 1270, 1314, 1358], [1488, 1532, 1574, 1618]],
+  // digits, cols and p1/p2/p3 rows come from the timing bars found in the photo
+};
 
 // Pixel is "dark" when much darker than its neighbourhood (local mean via integral image),
 // so a shadow or a dim corner doesn't swallow the timing bars the way one global threshold does.
@@ -33,9 +56,9 @@ function darkMask(red, w, h) {
   return dark;
 }
 
-// Dark horizontal bars (timing marks): 8-connected components of the dark mask.
-function findBars(red, w, h) {
-  const dark = darkMask(red, w, h), seen = new Uint8Array(w * h), stack = [], cands = [];
+// Dark blobs (8-connected components of the dark mask): [cx, cy, area, width, height].
+function findBlobs(red, w, h) {
+  const dark = darkMask(red, w, h), seen = new Uint8Array(w * h), stack = [], blobs = [];
   for (let start = 0; start < w * h; start++) {
     if (seen[start] || !dark[start]) continue;
     let minX = w, maxX = 0, minY = h, maxY = 0, area = 0, sx = 0, sy = 0;
@@ -50,14 +73,26 @@ function findBars(red, w, h) {
         if (nx >= 0 && ny >= 0 && nx < w && ny < h && !seen[q] && dark[q]) { seen[q] = 1; stack.push(q); }
       }
     }
-    const bw = maxX - minX + 1, bh = maxY - minY + 1;
-    if (area > 30 && 1.8 * bh < bw && bw < 4 * bh && area > 0.7 * bw * bh) cands.push([sx / area, sy / area, area]);
+    if (area > 30) blobs.push([sx / area, sy / area, area, maxX - minX + 1, maxY - minY + 1]);
   }
-  // The ~56 timing bars share one size; keep the biggest same-size group, whatever the photo distance.
+  return blobs;
+}
+
+// Anchor marks of one kind share a size: keep the biggest same-size group, whatever the photo distance.
+function sameSize(cands) {
   const near = a => cands.filter(c => Math.abs(c[2] - a) < 0.35 * a).length;
   const best = cands.reduce((b, c) => (near(c[2]) > near(b) ? c[2] : b), 0);
   return cands.filter(c => Math.abs(c[2] - best) < 0.35 * best).map(([x, y]) => [x, y]);
 }
+const bars = blobs => sameSize(blobs.filter(([, , a, bw, bh]) => 1.8 * bh < bw && bw < 4 * bh && a > 0.7 * bw * bh));
+// filled squares; a filled bubble covers only ~78% of its box, a square ~100%
+const squares = blobs => sameSize(blobs.filter(([, , a, bw, bh]) => bw < 1.35 * bh && bh < 1.35 * bw && a > 0.86 * bw * bh));
+
+// TL, TR, BL, BR = the extreme points of a set of marks
+const cornersOf = pts => {
+  const by = f => pts.reduce((a, b) => (f(b) < f(a) ? b : a));
+  return [by(([x, y]) => x + y), by(([x, y]) => y - x), by(([x, y]) => x - y), by(([x, y]) => -x - y)];
+};
 
 // Homography mapping 4 src points to 4 dst points (8x8 Gaussian elimination).
 function homography(src, dst) {
@@ -83,29 +118,53 @@ function homography(src, dst) {
   };
 }
 
+// Official form: corner squares give one homography; each band between two rows of anchor squares
+// (top, Phần I, II, III, bottom) gets its own, which absorbs paper curl. Null if it isn't this form.
+function officialLayout(sq) {
+  if (sq.length < 8) return null;
+  const T = OFFICIAL, A = T.anchors, tplCorners = [A[0][0], A[0][1], A[4][0], A[4][1]];
+  const photoCorners = cornersOf(sq), toTpl = homography(photoCorners, tplCorners);
+  const found = A.map(row => row.map(t => {
+    const hit = sq.find(p => { const [x, y] = toTpl(p); return Math.hypot(x - t[0], y - t[1]) < 40; });
+    return hit || null;
+  }));
+  if (found.flat().filter(Boolean).length < 8) return null;
+  const whole = homography(tplCorners, photoCorners);
+  const bands = A.slice(0, -1).map((row, i) => {
+    const quad = [...found[i], ...found[i + 1]];
+    return { y: A[i + 1][0][1], H: quad.every(Boolean) ? homography([...row, ...A[i + 1]], quad) : whole };
+  });
+  const toPhoto = pt => bands.find(b => pt[1] <= b.y + 1 || b === bands.at(-1)).H(pt);
+  const scale = Math.hypot(photoCorners[1][0] - photoCorners[0][0], photoCorners[1][1] - photoCorners[0][1]) / (tplCorners[1][0] - tplCorners[0][0]);
+  return { ...T, toPhoto, scale };
+}
+
+// Older printing: corner bars give the homography; the right-edge and bottom timing bars give rows and columns.
+function barsLayout(found) {
+  if (found.length < 4) throw new Error('timing marks not found');
+  const T = BARS, corners = cornersOf(found);
+  const toPhoto = homography(T.corners, corners), toTpl = homography(corners, T.corners);
+  const scale = Math.hypot(corners[1][0] - corners[0][0], corners[1][1] - corners[0][1]) / (T.corners[1][0] - T.corners[0][0]);
+  const tb = found.map(toTpl);
+  const rows = tb.filter(([x, y]) => x > 1700 && y > 150 && y < 2420).map(b => b[1]).sort((a, b) => a - b);
+  const cols = tb.filter(([x, y]) => y > 2420 && x > 100 && x < 1700).map(b => b[0]).sort((a, b) => a - b);
+  if (rows.length !== 36 || cols.length !== 16) throw new Error(`expected 36 row / 16 column marks, got ${rows.length} / ${cols.length}`);
+  return { ...T, toPhoto, scale, cols, digits: rows.slice(0, 10), p1Rows: rows.slice(10, 20), p2Rows: rows.slice(20, 24), p3Rows: rows.slice(24) };
+}
+
 // img: ImageData-like {width, height, data: RGBA}
 export function readSheet(img) {
   const { width: w, height: h, data } = img;
   const red = new Uint8Array(w * h);
   for (let i = 0; i < red.length; i++) red[i] = data[i * 4];
 
-  const bars = findBars(red, w, h);
-  if (bars.length < 4) throw new Error('timing marks not found');
-  const by = f => bars.reduce((a, b) => (f(b) < f(a) ? b : a));
-  const corners = [by(([x, y]) => x + y), by(([x, y]) => y - x), by(([x, y]) => x - y), by(([x, y]) => -x - y)];
-  const toPhoto = homography(CORNERS, corners), toTpl = homography(corners, CORNERS);
-  const scale = Math.hypot(corners[1][0] - corners[0][0], corners[1][1] - corners[0][1]) / (CORNERS[1][0] - CORNERS[0][0]);
-
-  // Row y's from the right-edge bars, Phần I/II column x's from the bottom bars (template space).
-  const tb = bars.map(toTpl);
-  const rows = tb.filter(([x, y]) => x > 1700 && y > 150 && y < 2420).map(b => b[1]).sort((a, b) => a - b);
-  const cols = tb.filter(([x, y]) => y > 2420 && x > 100 && x < 1700).map(b => b[0]).sort((a, b) => a - b);
-  if (rows.length !== 36 || cols.length !== 16) throw new Error(`expected 36 row / 16 column marks, got ${rows.length} / ${cols.length}`);
-  const [digits, p1Rows, p2Rows, p3Rows] = [rows.slice(0, 10), rows.slice(10, 20), rows.slice(20, 24), rows.slice(24)];
+  const blobs = findBlobs(red, w, h);
+  const L = officialLayout(squares(blobs)) || barsLayout(bars(blobs));
+  const { toPhoto, scale, R, WIN, digits, cols, p1Rows, p2Rows, p3Rows } = L;
 
   // Darkness of a bubble, relative to the paper brightness around it (evens out lighting).
   const fill = pt => {
-    const [px, py] = toPhoto(pt), r = R * scale, win = Math.round(20 * scale);
+    const [px, py] = toPhoto(pt), r = R * scale, win = Math.round(WIN * scale);
     const hist = new Uint32Array(256);
     let n = 0, sum = 0, cnt = 0;
     for (let y = Math.round(py) - win; y <= Math.round(py) + win; y++) {
@@ -128,13 +187,13 @@ export function readSheet(img) {
     for (let b = 0; b < 4; b++) for (const y of p1Rows) p1.push(pick([0, 1, 2, 3].map(k => [cols[b * 4 + k], y]), 'ABCD'));
     const p2 = [];
     for (let q = 0; q < 8; q++) p2.push(p2Rows.map(y => pick([[cols[q * 2], y], [cols[q * 2 + 1], y]], 'DS') || '_').join(''));
-    const p3 = P3_X.map(xs => xs.map((x, c) => {
+    const p3 = L.p3X.map(xs => xs.map((x, c) => {
       let cells = p3Rows.slice(2).map(y => [x, y]), labels = [...'0123456789'];
       if (c === 0) { cells = [[x, p3Rows[0]], ...cells]; labels = ['-', ...labels]; }
       if (c === 1 || c === 2) { cells = [[x, p3Rows[1]], ...cells]; labels = [',', ...labels]; }
       return pick(cells, labels);
     }).join(''));
-    return { sbd: num(SBD_X), made: num(MADE_X), p1, p2, p3 };
+    return { sbd: num(L.sbdX), made: num(L.madeX), p1, p2, p3 };
   };
 
   // Thresholds: OMRChecker's "largest jump" method (see jumpThreshold), first over every bubble

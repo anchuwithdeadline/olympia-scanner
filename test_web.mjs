@@ -38,3 +38,16 @@ console.log('score ok');
 deepStrictEqual(score(expected, { p1: 'ABCDABCDABCD_', p2: ['DDSS', '____', '____', '____', '____'], p3: ['-0,5', ''] }),
   { p1: 3, p2: 1, p3: 0.25, total: 4.25 });
 console.log('unused questions ok');
+// official Bộ form (Công văn 1239): 8-digit SBD, 4-digit mã đề, square anchors
+const official = {
+  sbd: '01234567', made: '0101',
+  p1: [...'ABCD'.repeat(10)].slice(0, 39).concat(['']),
+  p2: ['DSDS', 'SSDD', 'DDDD', 'SSSS', 'DSSD', 'SDDS', 'DDSS', 'SDSD'],
+  p3: ['-1,5', '0,25', '100', '-12', '3,14', '2025'],
+  flags: [],
+};
+for (const f of ['official.ppm', 'official-photo.ppm']) {
+  const t = Date.now();
+  deepStrictEqual(readSheet(ppm(f)).res, official);
+  console.log(f, 'ok', Date.now() - t, 'ms');
+}
