@@ -8,6 +8,9 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 // Stored encrypted (AES-GCM, key from the PIN via PBKDF2) under "omr-enc"; only held in memory while unlocked.
 let state = null, aesKey = null, salt = null;
 const VAULT = 'omr-enc', LEGACY = 'omr', ITER = 600000, IDLE_MS = 10 * 60 * 1000;
+// Testing phase: no PIN, data stored unencrypted under LEGACY. Turn on after the move to Cloudflare
+// (school account); the first PIN setup then encrypts the LEGACY data automatically.
+const PIN_LOCK = false;
 const b64 = bytes => { let s = ''; for (const c of new Uint8Array(bytes)) s += String.fromCharCode(c); return btoa(s); };
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function deriveKey(pin, saltBytes) {
@@ -17,6 +20,7 @@ async function deriveKey(pin, saltBytes) {
 }
 let saving = Promise.resolve();
 const save = () => { // writes are chained so an older state never lands after a newer one
+  if (!PIN_LOCK) return localStorage.setItem(LEGACY, JSON.stringify(state));
   const plain = new TextEncoder().encode(JSON.stringify(state)), iv = crypto.getRandomValues(new Uint8Array(12));
   saving = saving.then(async () => {
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, plain);
@@ -323,5 +327,17 @@ $('#forgot').onclick = () => {
   if (confirm('Không thể mở dữ liệu khi quên mã PIN. Xóa toàn bộ dữ liệu trên máy này để đặt mã PIN mới?')) wipeAll();
 };
 
-showLock();
+if (PIN_LOCK) showLock();
+else {
+  // data encrypted while the PIN was on can't be opened without it: drop it once
+  const hadVault = !!vault();
+  localStorage.removeItem(VAULT);
+  state = JSON.parse(localStorage.getItem(LEGACY) || '{"keys":{},"roster":{},"results":[]}');
+  $('#lock').hidden = true; $('main').inert = false;
+  $('#lockNow').hidden = true;
+  $('#secNote').textContent = 'Giai đoạn thử nghiệm: chưa bật mã PIN, dữ liệu lưu trên máy không mã hóa. '
+    + 'Đặt mật khẩu cho iPad, chỉ dùng dữ liệu thử và xóa dữ liệu khi không cần.';
+  render();
+  if (hadVault) msg('Đã tắt mã PIN: dữ liệu cũ đã được xóa. Hãy nhập lại file Excel và chấm lại.', true);
+}
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

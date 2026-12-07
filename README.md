@@ -25,6 +25,10 @@ Copyright (c) 2024-present Udayraj Deshmukh and other contributors).
 
 ## Security
 
+**Testing phase:** the PIN lock is off (`PIN_LOCK = false` in `docs/app.js`) and data is stored
+unencrypted on the device. Turn it on after the move to Cloudflare; the first PIN setup encrypts existing data.
+What follows describes the app with the PIN on.
+
 - Answer keys, class lists and results are stored only on the device, encrypted with AES-GCM under a key
   derived from the teacher's PIN (PBKDF2-SHA-256, 600k iterations). The app locks after 10 minutes idle;
   "Xóa toàn bộ dữ liệu" wipes everything. The PIN stops casual access to an unlocked iPad; it is not
