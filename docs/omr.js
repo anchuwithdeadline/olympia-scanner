@@ -3,7 +3,7 @@
 // Instead of warping the whole photo, each template point is mapped into the photo
 // with a homography and sampled there.
 
-const W = 1810, R = 9;
+const R = 9;
 export const FILLED = 0.25, UNCLEAR = 0.18; // ponytail: fixed thresholds, calibrate on real iPad photos
 const CORNERS = [[50, 76], [1755, 78], [48, 2478], [1757, 2480]]; // TL TR BL BR timing bars
 const SBD_X = [1330, 1364, 1400, 1434, 1470, 1505];
@@ -29,8 +29,7 @@ function otsu(red) {
 
 // Dark horizontal bars (timing marks): 8-connected components of the Otsu mask.
 function findBars(red, w, h) {
-  const t = otsu(red), seen = new Uint8Array(w * h), stack = [], bars = [];
-  const scale = w / W;
+  const t = otsu(red), seen = new Uint8Array(w * h), stack = [], cands = [];
   for (let start = 0; start < w * h; start++) {
     if (seen[start] || red[start] > t) continue;
     let minX = w, maxX = 0, minY = h, maxY = 0, area = 0, sx = 0, sy = 0;
@@ -46,9 +45,12 @@ function findBars(red, w, h) {
       }
     }
     const bw = maxX - minX + 1, bh = maxY - minY + 1;
-    if (area > 150 * scale * scale && 1.8 * bh < bw && bw < 4 * bh && area > 0.7 * bw * bh) bars.push([sx / area, sy / area]);
+    if (area > 30 && 1.8 * bh < bw && bw < 4 * bh && area > 0.7 * bw * bh) cands.push([sx / area, sy / area, area]);
   }
-  return bars;
+  // The ~56 timing bars share one size; keep the biggest same-size group, whatever the photo distance.
+  const near = a => cands.filter(c => Math.abs(c[2] - a) < 0.35 * a).length;
+  const best = cands.reduce((b, c) => (near(c[2]) > near(b) ? c[2] : b), 0);
+  return cands.filter(c => Math.abs(c[2] - best) < 0.35 * best).map(([x, y]) => [x, y]);
 }
 
 // Homography mapping 4 src points to 4 dst points (8x8 Gaussian elimination).

@@ -19,7 +19,7 @@ const expected = {
   p3: ['-0,5', '0,21', '10', '12,2', '1234', '-123'],
   flags: [],
 };
-for (const f of ['sample.ppm', 'photo.ppm']) {
+for (const f of ['sample.ppm', 'photo.ppm', 'far.ppm']) {
   const t = Date.now();
   deepStrictEqual(readSheet(ppm(f)).res, expected);
   console.log(f, 'ok', Date.now() - t, 'ms');
