@@ -1,0 +1,5 @@
+*.ppm
+__pycache__/
+*_checked.jpg
+photo.jpg
+.playwright-mcp/

@@ -1,0 +1,30 @@
+// Self-check for docs/omr.js. Run `python test_omr.py` first (writes the .ppm fixtures), then `node test_web.mjs`.
+import { readFileSync } from 'node:fs';
+import { deepStrictEqual, strictEqual } from 'node:assert';
+import { readSheet, score } from './docs/omr.js';
+
+function ppm(path) { // binary P6 -> {width, height, data: RGBA}
+  const buf = readFileSync(path);
+  const [, w, h] = buf.toString('latin1', 0, 40).match(/^P6\s+(\d+)\s+(\d+)\s+255\s/);
+  const off = buf.toString('latin1', 0, 40).match(/^P6\s+\d+\s+\d+\s+255\s/)[0].length;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) data.set([buf[off + i * 3], buf[off + i * 3 + 1], buf[off + i * 3 + 2], 255], i * 4);
+  return { width: +w, height: +h, data };
+}
+
+const expected = {
+  sbd: '102001', made: '001',
+  p1: [...'ABCDABCDABCD', ...Array(28).fill('')],
+  p2: ['DDSS', 'SSDD', 'DDSS', 'SSDD', '____', '____', '____', '____'],
+  p3: ['-0,5', '0,21', '10', '12,2', '1234', '-123'],
+  flags: [],
+};
+for (const f of ['sample.ppm', 'photo.ppm']) {
+  const t = Date.now();
+  deepStrictEqual(readSheet(ppm(f)).res, expected);
+  console.log(f, 'ok', Date.now() - t, 'ms');
+}
+const key = { p1: 'ABCDABCDABCDABCDAB', p2: ['DDSS', 'SSDD', 'DDSD', 'SSSS'], p3: ['-0.5', '0,21', '10', '12,2', '1234', '-12,3'] };
+deepStrictEqual(score(expected, key), { p1: 3, p2: 2.75, p3: 1.25, total: 7 });
+strictEqual(score({ ...expected, p3: ['', '?', '', '', '', ''] }, { p3: ['0', '0'] }).p3, 0); // blank is not 0
+console.log('score ok');

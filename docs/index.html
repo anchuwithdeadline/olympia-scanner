@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chấm trắc nghiệm</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#b91c3c">
+<style>
+  :root { --red: #b91c3c; --line: #e5e1e1; --muted: #6b6464; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.45 -apple-system, system-ui, sans-serif; color: #1f1b1b; background: #faf8f8;
+         padding: env(safe-area-inset-top) 16px 40px; }
+  main { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 20px 0 4px; }
+  h2 { font-size: 18px; margin: 0 0 10px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button, label.btn { font: inherit; font-weight: 600; border: 1px solid var(--line); background: #fff; color: #1f1b1b;
+         border-radius: 10px; padding: 12px 18px; min-height: 48px; cursor: pointer; display: inline-flex; align-items: center; }
+  button.primary, label.primary { background: var(--red); border-color: var(--red); color: #fff; }
+  input[type=file] { display: none; }
+  .muted { color: var(--muted); font-size: 15px; }
+  #msg { margin-top: 10px; font-weight: 600; }
+  #msg.err { color: var(--red); }
+  #last { display: none; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
+  #last canvas { width: 280px; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
+  #last .big { font-size: 40px; font-weight: 700; }
+  .flag { color: var(--red); }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Chấm trắc nghiệm</h1>
+  <div class="muted">Phiếu trả lời mẫu Bộ GD&amp;ĐT 2025. Ảnh được xử lý ngay trên máy, không gửi đi đâu.</div>
+
+  <section>
+    <h2>1. Đáp án và danh sách lớp</h2>
+    <div class="row">
+      <label class="btn">Nhập file Excel<input type="file" id="xlsx" accept=".xlsx,.xls"></label>
+      <button id="template">Tải file mẫu</button>
+    </div>
+    <div class="muted" id="loaded"></div>
+  </section>
+
+  <section>
+    <h2>2. Chấm phiếu</h2>
+    <div class="row">
+      <label class="btn primary">Chụp phiếu<input type="file" id="camera" accept="image/*" capture="environment"></label>
+      <label class="btn">Chọn ảnh có sẵn<input type="file" id="photos" accept="image/*" multiple></label>
+    </div>
+    <div class="muted">Đặt phiếu trên nền phẳng, chụp thẳng, thấy đủ 4 vạch đen ở 4 góc.</div>
+    <div id="msg"></div>
+    <div id="last" class="row">
+      <canvas></canvas>
+      <div id="lastInfo"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="row" style="justify-content: space-between">
+      <h2>3. Kết quả (<span id="count">0</span>)</h2>
+      <div class="row">
+        <button id="export" class="primary">Xuất Excel</button>
+        <button id="clear">Xóa kết quả</button>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>SBD</th><th>Họ tên</th><th>Mã đề</th><th class="num">Điểm</th><th>Cần kiểm tra</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+</main>
+<script src="xlsx.mini.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "Chấm trắc nghiệm",
+  "short_name": "Chấm thi",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#faf8f8",
+  "theme_color": "#b91c3c",
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png" }]
+}
