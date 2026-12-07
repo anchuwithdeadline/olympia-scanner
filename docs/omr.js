@@ -4,34 +4,38 @@
 // with a homography and sampled there.
 
 const R = 9;
-export const FILLED = 0.25, UNCLEAR = 0.18; // ponytail: fixed thresholds, calibrate on real iPad photos
+const MIN_GAP = 0.15; // filled-vs-empty darkness below this = no real marks; ponytail: calibrate on real photos
 const CORNERS = [[50, 76], [1755, 78], [48, 2478], [1757, 2480]]; // TL TR BL BR timing bars
 const SBD_X = [1330, 1364, 1400, 1434, 1470, 1505];
 const MADE_X = [1604, 1639, 1674];
 const P3_X = [[184, 228, 270, 314], [446, 488, 532, 574], [706, 749, 794, 839],
   [967, 1010, 1054, 1096], [1227, 1270, 1314, 1358], [1488, 1532, 1574, 1618]];
 
-function otsu(red) {
-  const hist = new Float64Array(256);
-  for (const v of red) hist[v]++;
-  let sum = 0, sumB = 0, wB = 0, best = 0, t = 0;
-  for (let i = 0; i < 256; i++) sum += i * hist[i];
-  for (let i = 0; i < 256; i++) {
-    wB += hist[i];
-    const wF = red.length - wB;
-    if (!wB || !wF) continue;
-    sumB += i * hist[i];
-    const d = sumB / wB - (sum - sumB) / wF, v = wB * wF * d * d;
-    if (v > best) { best = v; t = i; }
+// Pixel is "dark" when much darker than its neighbourhood (local mean via integral image),
+// so a shadow or a dim corner doesn't swallow the timing bars the way one global threshold does.
+function darkMask(red, w, h) {
+  const I = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) for (let x = 0, row = 0; x < w; x++) {
+    row += red[y * w + x];
+    I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row;
   }
-  return t;
+  const k = Math.max(8, Math.round(Math.max(w, h) / 60)), dark = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - k), y1 = Math.min(h, y + k + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - k), x1 = Math.min(w, x + k + 1);
+      const sum = I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0];
+      dark[y * w + x] = red[y * w + x] < 0.7 * sum / ((y1 - y0) * (x1 - x0)) ? 1 : 0;
+    }
+  }
+  return dark;
 }
 
-// Dark horizontal bars (timing marks): 8-connected components of the Otsu mask.
+// Dark horizontal bars (timing marks): 8-connected components of the dark mask.
 function findBars(red, w, h) {
-  const t = otsu(red), seen = new Uint8Array(w * h), stack = [], cands = [];
+  const dark = darkMask(red, w, h), seen = new Uint8Array(w * h), stack = [], cands = [];
   for (let start = 0; start < w * h; start++) {
-    if (seen[start] || red[start] > t) continue;
+    if (seen[start] || !dark[start]) continue;
     let minX = w, maxX = 0, minY = h, maxY = 0, area = 0, sx = 0, sy = 0;
     stack.push(start); seen[start] = 1;
     while (stack.length) {
@@ -41,7 +45,7 @@ function findBars(red, w, h) {
       if (y < minY) minY = y; if (y > maxY) maxY = y;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const nx = x + dx, ny = y + dy, q = ny * w + nx;
-        if (nx >= 0 && ny >= 0 && nx < w && ny < h && !seen[q] && red[q] <= t) { seen[q] = 1; stack.push(q); }
+        if (nx >= 0 && ny >= 0 && nx < w && ny < h && !seen[q] && dark[q]) { seen[q] = 1; stack.push(q); }
       }
     }
     const bw = maxX - minX + 1, bh = maxY - minY + 1;
@@ -115,29 +119,40 @@ export function readSheet(img) {
     return Math.max(0, 1 - sum / cnt / Math.max(paper, 1));
   };
 
+  // Bubbles are read twice: pass 1 collects every fill to set this sheet's thresholds, pass 2 decides.
+  const decode = pick => {
+    const num = xs => xs.map(x => pick(digits.map(y => [x, y]), '0123456789') || '_').join('');
+    const p1 = [];
+    for (let b = 0; b < 4; b++) for (const y of p1Rows) p1.push(pick([0, 1, 2, 3].map(k => [cols[b * 4 + k], y]), 'ABCD'));
+    const p2 = [];
+    for (let q = 0; q < 8; q++) p2.push(p2Rows.map(y => pick([[cols[q * 2], y], [cols[q * 2 + 1], y]], 'DS') || '_').join(''));
+    const p3 = P3_X.map(xs => xs.map((x, c) => {
+      let cells = p3Rows.slice(2).map(y => [x, y]), labels = [...'0123456789'];
+      if (c === 0) { cells = [[x, p3Rows[0]], ...cells]; labels = ['-', ...labels]; }
+      if (c === 1 || c === 2) { cells = [[x, p3Rows[1]], ...cells]; labels = [',', ...labels]; }
+      return pick(cells, labels);
+    }).join(''));
+    return { sbd: num(SBD_X), made: num(MADE_X), p1, p2, p3 };
+  };
+
+  // Thresholds relative to this photo: most bubbles are empty (median = empty level),
+  // the darkest 2% are filled (SBD + mã đề alone give 9 filled of ~570).
+  const all = [];
+  decode(cells => { all.push(...cells.map(fill)); return ''; });
+  all.sort((a, b) => a - b);
+  const empty = all[all.length >> 1], full = all[Math.floor(all.length * 0.98)];
+  const gap = Math.max(full - empty, MIN_GAP);
+  const FILLED = empty + 0.4 * gap, UNCLEAR = empty + 0.2 * gap;
+
   const marks = [];
-  const pick = (cells, labels) => {
+  const res = decode((cells, labels) => {
     const f = cells.map(fill);
-    f.forEach((v, i) => marks.push({ at: toPhoto(cells[i]), state: v > FILLED ? 'on' : v > UNCLEAR ? 'unclear' : null }));
+    f.forEach((v, i) => marks.push({ at: toPhoto(cells[i]), fill: v, state: v > FILLED ? 'on' : v > UNCLEAR ? 'unclear' : null }));
     const on = f.flatMap((v, i) => (v > FILLED ? [i] : []));
     if (on.length === 1 && !f.some(v => v > UNCLEAR && v <= FILLED)) return labels[on[0]];
     return !on.length && Math.max(...f) <= UNCLEAR ? '' : '?';
-  };
-
-  const num = xs => xs.map(x => pick(digits.map(y => [x, y]), '0123456789') || '_').join('');
-  const p1 = [];
-  for (let b = 0; b < 4; b++) for (const y of p1Rows) p1.push(pick([0, 1, 2, 3].map(k => [cols[b * 4 + k], y]), 'ABCD'));
-  const p2 = [];
-  for (let q = 0; q < 8; q++) p2.push(p2Rows.map(y => pick([[cols[q * 2], y], [cols[q * 2 + 1], y]], 'DS') || '_').join(''));
-  const p3 = P3_X.map(xs => xs.map((x, c) => {
-    let cells = p3Rows.slice(2).map(y => [x, y]), labels = [...'0123456789'];
-    if (c === 0) { cells = [[x, p3Rows[0]], ...cells]; labels = ['-', ...labels]; }
-    if (c === 1 || c === 2) { cells = [[x, p3Rows[1]], ...cells]; labels = [',', ...labels]; }
-    return pick(cells, labels);
-  }).join(''));
-
-  const res = { sbd: num(SBD_X), made: num(MADE_X), p1, p2, p3 };
-  res.flags = [...p1.map((a, i) => [`I.${i + 1}`, a]), ...p2.map((a, i) => [`II.${i + 1}`, a]), ...p3.map((a, i) => [`III.${i + 1}`, a])]
+  });
+  res.flags = [...res.p1.map((a, i) => [`I.${i + 1}`, a]), ...res.p2.map((a, i) => [`II.${i + 1}`, a]), ...res.p3.map((a, i) => [`III.${i + 1}`, a])]
     .filter(([, a]) => a.includes('?')).map(([q]) => q);
   return { res, marks };
 }

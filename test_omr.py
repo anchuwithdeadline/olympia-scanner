@@ -39,3 +39,8 @@ far = np.full((4032, 3024, 3), 90, np.uint8)
 fw = int(3024 * 0.45); fh = int(fw * h / w)
 far[(4032 - fh) // 2:(4032 - fh) // 2 + fh, (3024 - fw) // 2:(3024 - fw) // 2 + fw] = cv2.resize(img, (fw, fh), interpolation=cv2.INTER_AREA)
 cv2.imwrite('far.ppm', cv2.resize(far, None, fx=2600 / 4032, fy=2600 / 4032, interpolation=cv2.INTER_AREA))
+# washed-out photo (like shooting a screen): low contrast, strong dark corner, color cast
+yy, xx = np.mgrid[0:h, 0:w]
+light = 0.45 + 0.55 * np.clip((xx / w + yy / h) / 1.4, 0, 1)
+dim = (img * 0.6 + 70) * light[..., None] * np.array([1.0, 0.85, 1.1])
+cv2.imwrite('dim.ppm', np.clip(dim, 0, 255).astype(np.uint8))
