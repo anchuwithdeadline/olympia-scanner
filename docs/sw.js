@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION on every deploy so iPads pick up the new files.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const FILES = ['./', 'index.html', 'app.js', 'omr.js', 'xlsx.mini.min.js', 'manifest.json', 'icon.png'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));

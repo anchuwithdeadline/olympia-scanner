@@ -62,7 +62,7 @@ $('#camera').onchange = $('#photos').onchange = async e => {
   e.target.value = '';
   for (const [i, file] of files.entries()) {
     msg(`Đang chấm ${files.length > 1 ? `${i + 1}/${files.length}` : ''}…`);
-    await new Promise(requestAnimationFrame); // let the message paint before the heavy work
+    await new Promise(r => setTimeout(r, 50)); // let the message paint; rAF never fires in a background tab
     try { await scan(file); } catch (err) {
       msg(`${file.name}: không đọc được phiếu (${err.message}). Chụp lại thẳng, đủ 4 vạch đen ở 4 góc.`, true);
       return;
