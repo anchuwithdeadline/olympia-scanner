@@ -24,7 +24,8 @@
   button.primary, label.primary { background: var(--red); border-color: var(--red); color: #fff; }
   input[type=file] { display: none; }
   .muted { color: var(--muted); font-size: 15px; }
-  #msg { margin-top: 10px; font-weight: 600; }
+  #msg { position: sticky; top: 0; z-index: 1; font-weight: 600; background: #faf8f8; padding: 8px 0; }
+  #msg:empty { display: none; }
   #msg.err { color: var(--red); }
   #last { display: none; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
   #last canvas { width: 280px; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
@@ -33,20 +34,48 @@
   table { border-collapse: collapse; width: 100%; font-size: 15px; }
   th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  #keys { margin-top: 10px; }
+  .chip { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .chip button { border: 0; border-radius: 0; min-height: 44px; padding: 8px 14px; }
+  .chip button + button { border-left: 1px solid var(--line); color: var(--red); }
+  #keyForm { margin-top: 14px; display: grid; gap: 10px; }
+  #keyForm[hidden] { display: none; }
+  #keyForm label { display: grid; gap: 4px; font-size: 15px; color: var(--muted); flex: 1 1 140px; }
+  #keyForm input { font: inherit; font-family: ui-monospace, Menlo, monospace; color: #1f1b1b; padding: 10px 12px;
+         min-height: 46px; border: 1px solid var(--line); border-radius: 8px; width: 100%; }
+  #stats h3 { font-size: 16px; margin: 18px 0 6px; }
 </style>
 </head>
 <body>
 <main>
   <h1>Chấm trắc nghiệm</h1>
   <div class="muted">Phiếu trả lời mẫu Bộ GD&amp;ĐT 2025. Ảnh được xử lý ngay trên máy, không gửi đi đâu.</div>
+  <div id="msg" role="status"></div>
 
   <section>
     <h2>1. Đáp án và danh sách lớp</h2>
     <div class="row">
       <label class="btn">Nhập file Excel<input type="file" id="xlsx" accept=".xlsx,.xls"></label>
+      <label class="btn">Chụp phiếu đáp án<input type="file" id="keycam" accept="image/*" capture="environment"></label>
+      <button id="newKey">Nhập tay</button>
       <button id="template">Tải file mẫu</button>
     </div>
     <div class="muted" id="loaded"></div>
+    <div class="row" id="keys"></div>
+    <form id="keyForm" hidden>
+      <div class="row">
+        <label>Mã đề<input name="made" inputmode="numeric" required></label>
+        <label>Điểm/câu Phần I<input name="pt1" inputmode="decimal" value="0,25"></label>
+        <label>Điểm/câu Phần III<input name="pt3" inputmode="decimal" value="0,25"></label>
+      </div>
+      <label>Phần I<input name="p1" placeholder="ABCDABCD…  (_ = câu không dùng)" autocapitalize="characters"></label>
+      <label>Phần II<input name="p2" placeholder="DDSS SSDD …  (D = Đúng, S = Sai)" autocapitalize="characters"></label>
+      <label>Phần III<input name="p3" placeholder="-0,5; 0,21; 10  (cách nhau bằng dấu ;)"></label>
+      <div class="row">
+        <button class="primary" type="submit">Lưu đáp án</button>
+        <button type="button" id="cancelKey">Hủy</button>
+      </div>
+    </form>
   </section>
 
   <section>
@@ -56,7 +85,6 @@
       <label class="btn">Chọn ảnh có sẵn<input type="file" id="photos" accept="image/*" multiple></label>
     </div>
     <div class="muted">Đặt phiếu trên nền phẳng, chụp thẳng, thấy đủ 4 vạch đen ở 4 góc.</div>
-    <div id="msg"></div>
     <div id="last" class="row">
       <canvas></canvas>
       <div id="lastInfo"></div>
@@ -75,6 +103,7 @@
       <thead><tr><th>SBD</th><th>Họ tên</th><th>Mã đề</th><th class="num">Điểm</th><th>Cần kiểm tra</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
+    <div id="stats"></div>
   </section>
 </main>
 <script src="xlsx.mini.min.js"></script>

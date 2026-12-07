@@ -181,9 +181,10 @@ const toNum = s => (/^-?\d*[.,]?\d+$/.test(s) ? Number(s.replace(',', '.')) : Na
 // key: {p1: "ABCD...", p2: ["DDSS", ...], p3: ["-0,5", ...], pts: {p1, p3}}; list lengths = questions used.
 export function score(res, key) {
   const pts = key.pts || {};
-  const s1 = [...(key.p1 || '')].filter((k, i) => res.p1[i] === k).length * (pts.p1 ?? 0.25);
+  // '_' (or blank) in a key = question not used: never scores, even if the student left it blank too
+  const s1 = [...(key.p1 || '')].filter((k, i) => 'ABCD'.includes(k) && res.p1[i] === k).length * (pts.p1 ?? 0.25);
   const partial = { 1: 0.1, 2: 0.25, 3: 0.5, 4: 1 }; // Bộ GD&ĐT 2025 partial credit for Phần II
-  const s2 = (key.p2 || []).reduce((t, k, i) => t + (partial[[...k].filter((c, j) => res.p2[i]?.[j] === c).length] || 0), 0);
+  const s2 = (key.p2 || []).reduce((t, k, i) => t + (partial[[...k].filter((c, j) => 'DS'.includes(c) && res.p2[i]?.[j] === c).length] || 0), 0);
   const s3 = (key.p3 || []).filter((k, i) => toNum(res.p3[i]) === toNum(k) && !isNaN(toNum(k))).length * (pts.p3 ?? 0.25);
   const r = x => Math.round(x * 100) / 100;
   return { p1: r(s1), p2: r(s2), p3: r(s3), total: r(s1 + s2 + s3) };

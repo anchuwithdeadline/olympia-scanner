@@ -11,7 +11,24 @@ const save = () => localStorage.setItem('omr', JSON.stringify(state));
 const P3_COLS = ['III.1', 'III.2', 'III.3', 'III.4', 'III.5', 'III.6'];
 const cell = v => String(v ?? '').trim();
 
-// ---------- Excel import: sheet "DapAn" (answer keys) and sheet "DanhSach" (class roster)
+// One answer key from text fields (Excel row, manual form or a scanned key sheet).
+// '_' marks a question that is not used. Throws a readable message on bad input.
+function makeKey({ made, p1, p2, p3, pt1, pt3 }) {
+  made = cell(made);
+  if (!/^\d{1,4}$/.test(made)) throw new Error(`Mã đề "${made}" không hợp lệ.`);
+  p1 = cell(p1).toUpperCase().replace(/\s/g, '');
+  if (/[^ABCD_]/.test(p1) || p1.length > 40) throw new Error(`Mã đề ${made}: Phần I chỉ gồm A, B, C, D hoặc _ (tối đa 40 câu).`);
+  p2 = cell(p2).toUpperCase().replace(/Đ/g, 'D').split(/[\s,;]+/).filter(Boolean);
+  if (p2.length > 8 || p2.some(k => !/^[DS_]{4}$/.test(k))) throw new Error(`Mã đề ${made}: Phần II gồm tối đa 8 câu, mỗi câu 4 ký tự D/S, ví dụ DDSS.`);
+  p3 = p3.map(cell);
+  while (p3.length && !p3.at(-1)) p3.pop();
+  if (p3.length > 6 || p3.some(k => k && !/^-?\d*[.,]?\d+$/.test(k))) throw new Error(`Mã đề ${made}: Phần III gồm tối đa 6 số, ví dụ -0,5.`);
+  const pts = v => Number(cell(v).replace(',', '.')) || 0.25;
+  return [made.padStart(3, '0'), { p1, p2, p3, pts: { p1: pts(pt1), p3: pts(pt3) } }];
+}
+
+// ---------- Excel import: sheet "DapAn" (answer keys) and sheet "DanhSach" (class roster).
+// Imports add to what is loaded, so several subjects/classes can be graded in one mixed batch.
 $('#xlsx').onchange = async e => {
   const file = e.target.files[0];
   e.target.value = '';
@@ -19,28 +36,60 @@ $('#xlsx').onchange = async e => {
   try {
     const wb = XLSX.read(await file.arrayBuffer());
     const rows = name => (wb.Sheets[name] ? XLSX.utils.sheet_to_json(wb.Sheets[name], { raw: false, defval: '' }) : []);
-    const keys = {}, roster = {};
-    for (const r of rows('DapAn')) {
-      const made = cell(r['Mã đề']).padStart(3, '0');
-      if (!cell(r['Mã đề'])) continue;
-      const p3 = P3_COLS.map(c => cell(r[c]));
-      while (p3.length && !p3.at(-1)) p3.pop();
-      const pts = c => Number(cell(r[c]).replace(',', '.')) || 0.25;
-      keys[made] = {
-        p1: cell(r['Phần I']).toUpperCase().replace(/[^ABCD]/g, ''),
-        p2: cell(r['Phần II']).toUpperCase().replace(/Đ/g, 'D').split(/[\s,;]+/).filter(Boolean),
-        p3, pts: { p1: pts('Điểm I'), p3: pts('Điểm III') },
-      };
-    }
-    for (const r of rows('DanhSach')) {
-      if (cell(r['SBD'])) roster[cell(r['SBD']).padStart(6, '0')] = { name: cell(r['Họ tên']), lop: cell(r['Lớp']) };
-    }
-    if (!Object.keys(keys).length && !Object.keys(roster).length) throw new Error('Không thấy sheet "DapAn" hoặc "DanhSach". Hãy dùng file mẫu.');
-    if (Object.keys(keys).length) state.keys = keys;
-    if (Object.keys(roster).length) state.roster = roster;
+    const keys = rows('DapAn').filter(r => cell(r['Mã đề'])).map(r => makeKey({
+      made: r['Mã đề'], p1: r['Phần I'], p2: r['Phần II'], p3: P3_COLS.map(c => r[c]), pt1: r['Điểm I'], pt3: r['Điểm III'] }));
+    const roster = rows('DanhSach').filter(r => cell(r['SBD']))
+      .map(r => [cell(r['SBD']).padStart(6, '0'), { name: cell(r['Họ tên']), lop: cell(r['Lớp']) }]);
+    if (!keys.length && !roster.length) throw new Error('Không thấy sheet "DapAn" hoặc "DanhSach". Hãy dùng file mẫu.');
+    Object.assign(state.keys, Object.fromEntries(keys));
+    Object.assign(state.roster, Object.fromEntries(roster));
     save(); render();
-    msg(`Đã nhập ${Object.keys(keys).length} mã đề, ${Object.keys(roster).length} học sinh.`);
+    msg(`Đã nhập ${keys.length} mã đề, ${roster.length} học sinh.`);
   } catch (err) { msg(err.message, true); }
+};
+
+// ---------- Manual entry / editing, and answer key from a correctly filled sheet
+const form = $('#keyForm');
+const openForm = (made = '', k = { p1: '', p2: [], p3: [], pts: { p1: 0.25, p3: 0.25 } }) => {
+  const f = form.elements, dec = n => String(n).replace('.', ',');
+  f.made.value = made; f.p1.value = k.p1; f.p2.value = k.p2.join(' '); f.p3.value = k.p3.join('; ');
+  f.pt1.value = dec(k.pts.p1); f.pt3.value = dec(k.pts.p3);
+  form.hidden = false;
+  form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+$('#newKey').onclick = () => openForm();
+$('#cancelKey').onclick = () => { form.hidden = true; };
+form.onsubmit = e => {
+  e.preventDefault();
+  const f = form.elements;
+  try {
+    const [made, key] = makeKey({ made: f.made.value, p1: f.p1.value, p2: f.p2.value, p3: f.p3.value.split(';'), pt1: f.pt1.value, pt3: f.pt3.value });
+    state.keys[made] = key;
+    save(); render();
+    form.hidden = true;
+    msg(`Đã lưu đáp án mã đề ${made}.`);
+  } catch (err) { msg(err.message, true); }
+};
+$('#keys').onclick = e => {
+  const { edit, del } = e.target.dataset;
+  if (edit) openForm(edit, state.keys[edit]);
+  if (del && confirm(`Xóa đáp án mã đề ${del}?`)) { delete state.keys[del]; save(); render(); }
+};
+$('#keycam').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  msg('Đang đọc phiếu đáp án…');
+  await new Promise(r => setTimeout(r, 50));
+  try {
+    const { res } = readSheet(await loadPixels(file));
+    if (!/^\d+$/.test(res.made)) throw new Error('không đọc được mã đề');
+    const trim = (xs, empty) => { xs = [...xs]; while (xs.length && xs.at(-1) === empty) xs.pop(); return xs; };
+    openForm(res.made, {
+      p1: trim(res.p1, '').map(a => a || '_').join(''), p2: trim(res.p2, '____'), p3: trim(res.p3, ''),
+      pts: state.keys[res.made]?.pts || { p1: 0.25, p3: 0.25 } });
+    msg(res.flags.length ? `Cần sửa tay trước khi lưu: ${res.flags.join(', ')} (dấu ?).` : `Đã đọc đáp án mã đề ${res.made}. Kiểm tra rồi bấm Lưu.`, !!res.flags.length);
+  } catch (err) { msg(`Không đọc được phiếu đáp án (${err.message}). Chụp lại thẳng, đủ 4 vạch đen ở 4 góc.`, true); }
 };
 
 $('#template').onclick = () => {
@@ -71,7 +120,7 @@ $('#camera').onchange = $('#photos').onchange = async e => {
   msg(files.length > 1 ? `Đã chấm ${files.length} phiếu.` : '');
 };
 
-async function scan(file) {
+async function loadPixels(file) {
   const img = new Image();
   img.src = URL.createObjectURL(file);
   await img.decode();
@@ -81,17 +130,27 @@ async function scan(file) {
   cv.width = Math.round(img.naturalWidth * s); cv.height = Math.round(img.naturalHeight * s);
   const ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(img, 0, 0, cv.width, cv.height);
-  const { res, marks } = readSheet(ctx.getImageData(0, 0, cv.width, cv.height));
+  return ctx.getImageData(0, 0, cv.width, cv.height);
+}
+
+async function scan(file) {
+  const px = await loadPixels(file);
+  const { res, marks } = readSheet(px);
 
   // a rescanned SBD replaces its old result
   const i = res.sbd.includes('?') || res.sbd.includes('_') ? -1 : state.results.findIndex(r => r.sbd === res.sbd);
   if (i >= 0) state.results.splice(i, 1);
   state.results.unshift(res);
-  save(); render();
-  showLast(cv, marks, res);
+  save();
+  showLast(px, marks, res);
 }
 
-function showLast(src, marks, res) {
+let lastRes = null; // the card is redrawn in render(), so a new key or roster updates it too
+
+function showLast(px, marks, res) {
+  const src = document.createElement('canvas');
+  src.width = px.width; src.height = px.height;
+  src.getContext('2d').putImageData(px, 0, 0);
   const cv = $('#last canvas'), k = 560 / src.width;
   cv.width = 560; cv.height = Math.round(src.height * k);
   const ctx = cv.getContext('2d');
@@ -102,14 +161,8 @@ function showLast(src, marks, res) {
     ctx.strokeStyle = st === 'on' ? '#15803d' : '#dc2626';
     ctx.beginPath(); ctx.arc(x * k, y * k, 6, 0, 7); ctx.stroke();
   }
-  const r = view(res);
-  $('#lastInfo').innerHTML = `
-    <div class="muted">SBD ${esc(res.sbd)} · Mã đề ${esc(res.made)}</div>
-    <div><b>${esc(r.name || 'Không có trong danh sách')}</b> ${esc(r.lop)}</div>
-    <div class="big">${r.score ? r.score.total : '—'}</div>
-    ${r.score ? `<div class="muted">Phần I ${r.score.p1} · Phần II ${r.score.p2} · Phần III ${r.score.p3}</div>`
-              : `<div class="flag">Chưa có đáp án cho mã đề ${esc(res.made)}</div>`}
-    ${res.flags.length ? `<div class="flag">Cần kiểm tra: ${esc(res.flags.join(', '))}</div>` : ''}`;
+  lastRes = res;
+  render();
   $('#last').style.display = 'flex';
 }
 
@@ -120,14 +173,42 @@ const view = res => {
 };
 
 function render() {
+  if (lastRes) {
+    const res = lastRes, r = view(res);
+    $('#lastInfo').innerHTML = `
+      <div class="muted">SBD ${esc(res.sbd)} · Mã đề ${esc(res.made)}</div>
+      <div><b>${esc(r.name || 'Không có trong danh sách')}</b> ${esc(r.lop)}</div>
+      <div class="big">${r.score ? r.score.total : '—'}</div>
+      ${r.score ? `<div class="muted">Phần I ${r.score.p1} · Phần II ${r.score.p2} · Phần III ${r.score.p3}</div>`
+                : `<div class="flag">Chưa có đáp án cho mã đề ${esc(res.made)}</div>`}
+      ${res.flags.length ? `<div class="flag">Cần kiểm tra: ${esc(res.flags.join(', '))}</div>` : ''}`;
+  }
   const nk = Object.keys(state.keys).length, ns = Object.keys(state.roster).length;
-  $('#loaded').textContent = nk || ns ? `Đang dùng: ${nk} mã đề (${Object.keys(state.keys).join(', ')}), ${ns} học sinh.` : 'Chưa nhập đáp án.';
+  $('#loaded').textContent = nk || ns ? `Đang dùng: ${nk} mã đề, ${ns} học sinh.` : 'Chưa nhập đáp án.';
+  $('#keys').innerHTML = Object.keys(state.keys).sort().map(m => `<span class="chip"><button data-edit="${esc(m)}">Mã đề ${esc(m)}</button>` +
+    `<button data-del="${esc(m)}" aria-label="Xóa mã đề ${esc(m)}">×</button></span>`).join('');
   $('#count').textContent = state.results.length;
   $('#rows').innerHTML = state.results.map(res => {
     const r = view(res);
     return `<tr><td>${esc(res.sbd)}</td><td>${esc(r.name)}</td><td>${esc(res.made)}</td>
       <td class="num">${r.score ? r.score.total : '—'}</td><td class="flag">${esc(res.flags.join(', '))}</td></tr>`;
   }).join('');
+  $('#stats').innerHTML = stats().map(([title, rows]) => `<h3>${title}</h3><table>
+    <thead><tr><th></th><th class="num">Số bài</th><th class="num">Trung bình</th><th class="num">Cao nhất</th><th class="num">Thấp nhất</th></tr></thead>
+    <tbody>${rows.map(r => `<tr><td>${esc(r.group)}</td><td class="num">${r.n}</td><td class="num">${r.avg}</td><td class="num">${r.max}</td><td class="num">${r.min}</td></tr>`).join('')}</tbody></table>`).join('');
+}
+
+// Score summary by class and by mã đề (scored sheets only).
+function stats() {
+  const scored = state.results.map(res => ({ res, v: view(res) })).filter(x => x.v.score);
+  const by = (title, keyOf) => {
+    const groups = {};
+    for (const x of scored) (groups[keyOf(x)] ??= []).push(x.v.score.total);
+    const rows = Object.entries(groups).sort().map(([group, t]) => ({ group, n: t.length,
+      avg: Math.round(t.reduce((a, b) => a + b, 0) / t.length * 100) / 100, max: Math.max(...t), min: Math.min(...t) }));
+    return [title, rows];
+  };
+  return scored.length ? [by('Thống kê theo lớp', x => x.v.lop || '(không có trong danh sách)'), by('Thống kê theo mã đề', x => x.res.made)] : [];
 }
 
 $('#export').onclick = () => {
@@ -144,6 +225,9 @@ $('#export').onclick = () => {
   });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'KetQua'); // strings stay text: SBD keeps leading zeros
+  const st = stats().flatMap(([title, rs]) => rs.map(r => ({ 'Nhóm': `${title.replace('Thống kê theo ', '')}: ${r.group}`,
+    'Số bài': r.n, 'Trung bình': r.avg, 'Cao nhất': r.max, 'Thấp nhất': r.min })));
+  if (st.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(st), 'ThongKe');
   XLSX.writeFile(wb, `ket-qua-${new Date().toISOString().slice(0, 10)}.xlsx`);
 };
 
@@ -152,6 +236,7 @@ $('#clear').onclick = () => {
   state.results = [];
   save(); render();
   $('#last').style.display = 'none';
+  lastRes = null;
 };
 
 function msg(text, err = false) {

@@ -34,3 +34,7 @@ console.log('score ok');
   deepStrictEqual(res.p1.slice(0, 12), expected.p1.slice(0, 12));
   console.log('hard.ppm ok', res.flags.join(','));
 }
+// unused questions in a key ('_' / '____' / '') never score, even when the student left them blank
+deepStrictEqual(score(expected, { p1: 'ABCDABCDABCD_', p2: ['DDSS', '____', '____', '____', '____'], p3: ['-0,5', ''] }),
+  { p1: 3, p2: 1, p3: 0.25, total: 4.25 });
+console.log('unused questions ok');
