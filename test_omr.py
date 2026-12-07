@@ -44,3 +44,11 @@ yy, xx = np.mgrid[0:h, 0:w]
 light = 0.45 + 0.55 * np.clip((xx / w + yy / h) / 1.4, 0, 1)
 dim = (img * 0.6 + 70) * light[..., None] * np.array([1.0, 0.85, 1.1])
 cv2.imwrite('dim.ppm', np.clip(dim, 0, 255).astype(np.uint8))
+# hard cases: question 13 double-marked (A+B); 14 erased C (faint) + new D; 15 only a faint B
+hard = img.copy()
+for x in (603, 675):
+    cv2.circle(hard, (x, 1018), 12, (110, 110, 110), -1)
+cv2.circle(hard, (748, 1061), 12, (200, 200, 200), -1)
+cv2.circle(hard, (822, 1061), 12, (110, 110, 110), -1)
+cv2.circle(hard, (675, 1104), 12, (200, 200, 200), -1)
+cv2.imwrite('hard.ppm', hard)

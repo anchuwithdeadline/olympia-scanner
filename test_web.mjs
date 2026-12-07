@@ -28,3 +28,9 @@ const key = { p1: 'ABCDABCDABCDABCDAB', p2: ['DDSS', 'SSDD', 'DDSD', 'SSSS'], p3
 deepStrictEqual(score(expected, key), { p1: 3, p2: 2.75, p3: 1.25, total: 7 });
 strictEqual(score({ ...expected, p3: ['', '?', '', '', '', ''] }, { p3: ['0', '0'] }).p3, 0); // blank is not 0
 console.log('score ok');
+{
+  const { res } = readSheet(ppm('hard.ppm'));
+  deepStrictEqual([res.p1[12], res.p1[13], res.p1[14]], ['?', 'D', 'B']); // double mark -> teacher; erased mark ignored; lone light mark counts
+  deepStrictEqual(res.p1.slice(0, 12), expected.p1.slice(0, 12));
+  console.log('hard.ppm ok', res.flags.join(','));
+}

@@ -4,7 +4,9 @@
 // with a homography and sampled there.
 
 const R = 9;
-const MIN_GAP = 0.15; // filled-vs-empty darkness below this = no real marks; ponytail: calibrate on real photos
+// Threshold tuning from OMRChecker defaults (MIN_JUMP 25, CONFIDENT_SURPLUS 5, MIN_GAP 30 on 0-255),
+// converted to our 0-1 darkness scale. UNSURE (ours): marks this close to the threshold go to the teacher.
+const MIN_JUMP = 25 / 255, CONFIDENT_SURPLUS = 5 / 255, MIN_GAP = 30 / 255, UNSURE = 0.04;
 const CORNERS = [[50, 76], [1755, 78], [48, 2478], [1757, 2480]]; // TL TR BL BR timing bars
 const SBD_X = [1330, 1364, 1400, 1434, 1470, 1505];
 const MADE_X = [1604, 1639, 1674];
@@ -135,26 +137,42 @@ export function readSheet(img) {
     return { sbd: num(SBD_X), made: num(MADE_X), p1, p2, p3 };
   };
 
-  // Thresholds relative to this photo: most bubbles are empty (median = empty level),
-  // the darkest 2% are filled (SBD + mã đề alone give 9 filled of ~570).
+  // Thresholds: OMRChecker's "largest jump" method (see jumpThreshold), first over every bubble
+  // on the sheet (global), then per question (local) when the question has a confident jump.
   const all = [];
   decode(cells => { all.push(...cells.map(fill)); return ''; });
-  all.sort((a, b) => a - b);
-  const empty = all[all.length >> 1], full = all[Math.floor(all.length * 0.98)];
-  const gap = Math.max(full - empty, MIN_GAP);
-  const FILLED = empty + 0.4 * gap, UNCLEAR = empty + 0.2 * gap;
+  const globalThr = jumpThreshold(all, true);
 
   const marks = [];
   const res = decode((cells, labels) => {
     const f = cells.map(fill);
-    f.forEach((v, i) => marks.push({ at: toPhoto(cells[i]), fill: v, state: v > FILLED ? 'on' : v > UNCLEAR ? 'unclear' : null }));
-    const on = f.flatMap((v, i) => (v > FILLED ? [i] : []));
-    if (on.length === 1 && !f.some(v => v > UNCLEAR && v <= FILLED)) return labels[on[0]];
-    return !on.length && Math.max(...f) <= UNCLEAR ? '' : '?';
+    let thr = globalThr;
+    if (f.length < 3) { if (Math.max(...f) - Math.min(...f) >= MIN_GAP) thr = (f[0] + f[1]) / 2; }
+    else { const [local, jump] = jumpThreshold(f, false); if (jump >= MIN_JUMP + CONFIDENT_SURPLUS) thr = local; }
+    const state = v => (Math.abs(v - thr) < UNSURE ? 'unclear' : v > thr ? 'on' : null);
+    f.forEach((v, i) => marks.push({ at: toPhoto(cells[i]), fill: v, state: state(v) }));
+    const on = f.flatMap((v, i) => (state(v) === 'on' ? [i] : []));
+    if (f.some(v => state(v) === 'unclear') || on.length > 1) return '?';
+    return on.length ? labels[on[0]] : '';
   });
   res.flags = [...res.p1.map((a, i) => [`I.${i + 1}`, a]), ...res.p2.map((a, i) => [`II.${i + 1}`, a]), ...res.p3.map((a, i) => [`III.${i + 1}`, a])]
     .filter(([, a]) => a.includes('?')).map(([q]) => q);
   return { res, marks };
+}
+
+// Threshold at the largest jump between sorted darkness values (jump measured across one
+// neighbour, as in OMRChecker get_global_threshold / get_local_threshold).
+// Adapted from OMRChecker, MIT License, Copyright (c) 2024-present Udayraj Deshmukh and other
+// contributors, https://github.com/Udayraj123/OMRChecker
+// Returns the threshold for global use, [threshold, jump] for local use. No jump > MIN_JUMP = no marks.
+function jumpThreshold(vals, global) {
+  const v = [...vals].sort((a, b) => a - b);
+  let max = MIN_JUMP, thr = Infinity;
+  for (let i = 1; i < v.length - 1; i++) {
+    const jump = v[i + 1] - v[i - 1];
+    if (jump > max) { max = jump; thr = v[i - 1] + jump / 2; }
+  }
+  return global ? thr : [thr, max];
 }
 
 // "-0,5", "-0.5", ",5" -> number; anything else (blank, '?', "1,2,3") -> NaN

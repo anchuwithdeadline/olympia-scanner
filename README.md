@@ -13,3 +13,7 @@ Self-checks:
 python test_omr.py   # Python prototype; also writes the .ppm fixtures
 node test_web.mjs    # JS port used by the app
 ```
+
+Bubble thresholds use the "largest jump" method adapted from
+[OMRChecker](https://github.com/Udayraj123/OMRChecker) (MIT License,
+Copyright (c) 2024-present Udayraj Deshmukh and other contributors).
